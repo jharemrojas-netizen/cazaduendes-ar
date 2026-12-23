@@ -2,7 +2,7 @@
 
 **Haz la pistola con la mano y caza duendes en tu propia sala.** Es un juego de realidad aumentada que corre en el navegador del celular, sin instalar nada.
 
-**Jugar:** https://github.com/jharemrojas-netizen/cazaduendes-ar
+**Jugar:** https://jharemrojas-netizen.github.io/cazaduendes-ar/
 
 <!-- Cuando tengas el GIF de 15 s, guárdalo como demo.gif y quita estas marcas:
 ![Demo de Cazaduendes AR](demo.gif)
