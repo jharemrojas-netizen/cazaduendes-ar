@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cazaduendes AR</title>
+<meta name="description" content="Caza duendes en tu sala haciendo la pistola con la mano. Juego AR para el navegador del celular.">
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: #1d2b3a; color: #fff;
+    font-family: system-ui, sans-serif; overscroll-behavior: none; }
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #fondo, #video, #escena { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #fondo { background: linear-gradient(#33506b 0 60%, #6b4f3a 60%); }
+  #video { object-fit: cover; visibility: hidden; }
+  #video.activo { visibility: visible; }
+  #video.espejo { transform: scaleX(-1); }
+  #escena { touch-action: none; }
+
+  #debug { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 8px; min-height: 40px;
+    padding: 0 14px; border: 1px solid #fff8; border-radius: 20px; background: #0006; color: #fff; font-size: 13px; }
+  #hud[hidden] { display: none; }
+  #hud { position: fixed; top: calc(56px + env(safe-area-inset-top)); left: 8px;
+    padding: 8px 10px; background: #000a; border-radius: 8px; pointer-events: none;
+    font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre; }
+  #puntaje { position: fixed; top: calc(8px + env(safe-area-inset-top)); right: 14px;
+    font-size: 44px; font-weight: 800; pointer-events: none; text-shadow: 0 2px 6px #000; }
+  #cambiar { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
+    transform: translateX(-50%); min-height: 48px; padding: 0 20px; border: 2px solid #fff;
+    border-radius: 24px; background: #000a; color: #fff; font-size: 16px; font-weight: 600; white-space: nowrap; }
+  #cambiar:disabled { opacity: .5; }
+
+  #mira { position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; display: none; }
+  #mira .aro { position: absolute; left: -24px; top: -24px; width: 48px; height: 48px;
+    border: 3px solid #fff; border-radius: 50%; box-shadow: 0 0 4px #000; }
+  #mira .aro { transition: transform .12s; }
+  #mira.lista .aro { border-color: #ffd84d; }
+  #mira.fijada .aro { border-color: #ff5b3a; transform: scale(.72); }
+  #mira .barra { position: absolute; left: -40px; top: -48px; width: 80px; height: 12px;
+    border: 2px solid #fff; border-radius: 6px; background: #000a; overflow: hidden; }
+  #carga { height: 100%; background: #ffd84d; transform: scaleX(0); transform-origin: left; }
+
+  #marco { position: fixed; left: 50%; top: 52%; width: 64vw; max-width: 340px; height: 40vh;
+    transform: translate(-50%, -50%); border: 3px dashed #fffb; border-radius: 28px;
+    pointer-events: none; opacity: 0; transition: opacity .25s; }
+  #marco.ver { opacity: 1; }
+  #pista { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); width: max-content;
+    max-width: 88vw; transform: translateX(-50%); padding: 8px 14px; border-radius: 12px; background: #000a;
+    font-size: 16px; line-height: 1.3; text-align: center; pointer-events: none; }
+  #pista:empty { display: none; }
+  #flecha { position: fixed; top: 50%; padding: 10px 14px; background: #000a; border-radius: 10px;
+    font-size: 18px; font-weight: 700; pointer-events: none; display: none; }
+  #flecha.izq { left: 10px; display: block; }
+  #flecha.der { right: 10px; display: block; }
+
+  .disparo { position: fixed; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%;
+    border: 4px solid #ffd84d; pointer-events: none; animation: disparo .25s forwards; }
+  .mas { position: fixed; margin: -60px 0 0 -20px; font-size: 40px; font-weight: 800; color: #ffd84d;
+    text-shadow: 0 2px 6px #000; pointer-events: none; animation: mas .7s ease-out forwards; }
+  @keyframes mas { to { transform: translateY(-70px); opacity: 0; } }
+  @keyframes disparo { to { transform: scale(2.4); opacity: 0; } }
+
+  #inicio { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 18px;
+    align-items: center; justify-content: center; padding: 28px; text-align: center; background: #14202bee; }
+  #inicio p { max-width: 34ch; line-height: 1.45; }
+  #jugar { min-height: 60px; padding: 0 44px; border: 0; border-radius: 30px; background: #ffd84d;
+    color: #1b1b1b; font-size: 22px; font-weight: 800; }
+  #jugar:disabled { opacity: .5; }
+  #inicio[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="fondo"></div>
+<video id="video" playsinline muted autoplay></video>
+<canvas id="escena"></canvas>
+
+<div id="marco"></div>
+<div id="flecha"></div>
+<div id="pista"></div>
+<div id="mira"><div class="barra"><div id="carga"></div></div><div class="aro"></div></div>
+<button id="debug" type="button" aria-expanded="false" aria-controls="hud">Debug</button>
+<div id="hud" hidden></div>
+<div id="puntaje">0</div>
+<button id="cambiar" type="button" hidden>Cambiar cámara</button>
+
+<div id="inicio">
+  <h1>Cazaduendes AR</h1>
+  <p>Apunta con índice y medio, como una pistola. Mantén la mira sobre el duende para disparar. También puedes tocarlo.</p>
+  <button id="jugar" type="button" disabled>Cargando…</button>
+  <p id="aviso" role="status"></p>
+</div>
+
+<script type="module">
+// ---------- Ajustes rápidos ----------
+const DWELL = 0.3;            // segundos de mira sobre el duende para disparar
+const RADIO_MIN = 48;         // tamaño mínimo del blanco, en px
+const MS_ENTRE_DETECCIONES = 60;
+const GESTO_CADUCA = 450;     // ms mínimos que vale la última detección (más si el celular es lento)
+const ZONA_MUERTA = 5;        // px de temblor de la mano que se ignoran
+const SUAVIZADO = 22;         // mayor = la mira sigue más rápido a la mano
+const ADELANTO = 0.5;         // cuánto se adelanta la mira al movimiento (0 = nada)
+const AYUDA_GESTO = 1.35;     // el blanco es algo más grande al apuntar con la mano
+const LADO_DETECCION = 640;   // px del lado largo de la imagen que analiza el detector
+const DISTANCIA = 3;
+const DURA_IMPACTO = 0.45;    // segundos entre el impacto y el siguiente duende
+
+const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js';
+const MP_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
+const MODELO = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+const $ = id => document.getElementById(id);
+const video = $('video'), lienzo = $('escena');
+const estado = { camara: 'sin iniciar', mano: 'sin cargar', gesto: '-', giro: 'no', ultimo: '-',
+                 puntaje: 0, fps: 0, msMano: 0 };
+
+let THREE;
+try {
+  THREE = await import(THREE_URL);
+} catch (e) {
+  $('jugar').textContent = 'No disponible';
+  $('aviso').textContent = 'No se pudo cargar el juego. Revisa tu internet y recarga la página.';
+  throw e;
+}
+
+// ---------- Escena ----------
+let render;
+try {
+  render = new THREE.WebGLRenderer({ canvas: lienzo, alpha: true, antialias: true });
+} catch (e) {
+  $('jugar').textContent = 'No disponible';
+  $('aviso').textContent = 'Este navegador no puede mostrar 3D (WebGL). Prueba con Chrome o Safari actualizados.';
+  throw e;
+}
+const escena = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 50);
+escena.add(new THREE.HemisphereLight(0xffffff, 0x665577, 2.1));
+const sol = new THREE.DirectionalLight(0xfff0d0, 1.8);
+sol.position.set(1.5, 3, 2);
+escena.add(sol);
+
+let calidad = Math.min(devicePixelRatio, 1.5), lentos = 0;   // baja sola a 1 si faltan FPS
+function ajustarTamano() {
+  render.setPixelRatio(calidad);
+  render.setSize(innerWidth, innerHeight, false);
+  cam.aspect = innerWidth / innerHeight;
+  cam.updateProjectionMatrix();
+}
+addEventListener('resize', () => {
+  ajustarTamano();
+  if (!usaGiro() && muriendo === 0 && !blanco().visible) aparecer(true);
+});
+ajustarTamano();
+
+// Duende: todas las piezas se funden en 2 mallas (cuerpo y brazo que saluda) para dibujar rápido
+const duende = new THREE.Group();   // posición real: con ella se calcula el acierto
+const cuerpo = new THREE.Group();   // solo animación
+duende.add(cuerpo);
+escena.add(duende);
+
+const esfera = (r, a = 14, b = 10) => new THREE.SphereGeometry(r, a, b);
+const cilindro = (arriba, abajo, alto) => new THREE.CylinderGeometry(arriba, abajo, alto, 14);
+// Pieza: [geometría, color, posición, rotación?, escala?]
+function fundir(piezas) {
+  const pos = [], nor = [], col = [], m = new THREE.Object3D(), c = new THREE.Color();
+  for (const [geo, color, p, r = [0, 0, 0], e = [1, 1, 1]] of piezas) {
+    m.position.set(...p); m.rotation.set(...r); m.scale.set(...e); m.updateMatrix();
+    const g = geo.toNonIndexed().applyMatrix4(m.matrix);
+    c.set(color);
+    for (const v of g.attributes.position.array) pos.push(v);
+    for (const v of g.attributes.normal.array) nor.push(v);
+    for (let i = 0; i < g.attributes.position.count; i++) col.push(c.r, c.g, c.b);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true }));
+}
+const PIEL = 0x8fd05a, ROJO = 0xe0332f, AZUL = 0x2f62c8, BARBA = 0xfff6e6, CUERO = 0x5a3820, ORO = 0xffcf3f;
+const cejas = [-1, 1].map(l => [new THREE.BoxGeometry(0.11, 0.03, 0.03), BARBA, [l * 0.085, 0.155, 0.185], [0, 0, l * 0.35]]);
+const pares = [-1, 1].flatMap(l => [
+  [esfera(0.09), CUERO, [l * 0.1, -0.52, 0.05], [0, 0, 0], [1, 0.7, 1.5]],                      // bota
+  [new THREE.ConeGeometry(0.065, 0.28, 10), PIEL, [l * 0.29, 0.1, 0], [0, 0, -l * 1.25], [1, 1, 0.55]], // oreja
+  [esfera(0.05), 0xffffff, [l * 0.078, 0.09, 0.172]],                                          // ojo
+  [esfera(0.027, 8, 8), 0x141414, [l * 0.07, 0.085, 0.212]],                                   // pupila
+  [esfera(0.05), 0xf0937a, [l * 0.135, 0.02, 0.15], [0, 0, 0], [1, 0.7, 0.5]]                  // mejilla
+]);
+cuerpo.add(fundir([
+  [cilindro(0.15, 0.25, 0.42), AZUL, [0, -0.29, 0]],
+  [cilindro(0.215, 0.225, 0.06), CUERO, [0, -0.33, 0]],
+  [new THREE.BoxGeometry(0.09, 0.075, 0.03), ORO, [0, -0.33, 0.222]],
+  [esfera(0.21, 18, 14), PIEL, [0, 0.06, 0]],
+  [new THREE.ConeGeometry(0.19, 0.36, 14), BARBA, [0, -0.15, 0.1], [Math.PI - 0.12, 0, 0], [1, 1, 0.75]],
+  [esfera(0.075), BARBA, [-0.065, -0.005, 0.185], [0, 0, 0.35], [1.25, 0.6, 0.7]],
+  [esfera(0.075), BARBA, [0.065, -0.005, 0.185], [0, 0, -0.35], [1.25, 0.6, 0.7]],
+  [esfera(0.052), 0xe9825f, [0, 0.04, 0.225]],
+  [cilindro(0.225, 0.235, 0.07), BARBA, [0, 0.2, 0]],
+  [new THREE.ConeGeometry(0.215, 0.36, 16), ROJO, [0, 0.4, 0]],
+  [new THREE.ConeGeometry(0.075, 0.22, 12), ROJO, [0.05, 0.6, 0], [0, 0, -0.55]],
+  [esfera(0.05), BARBA, [0.115, 0.7, 0]],
+  // Brazo quieto, en la cintura
+  [cilindro(0.05, 0.06, 0.26), AZUL, [-0.235, -0.22, 0.03], [0, 0, -0.55]],
+  [esfera(0.058), PIEL, [-0.31, -0.345, 0.05]],
+  ...cejas, ...pares
+]));
+const brazo = fundir([
+  [cilindro(0.06, 0.05, 0.26), AZUL, [0, 0.12, 0]],
+  [esfera(0.06), PIEL, [0, 0.29, 0]]
+]);
+brazo.position.set(0.17, -0.16, 0.02);
+cuerpo.add(brazo);
+
+// Sombra suave: un degradado pintado una vez, sin calcular sombras reales
+const papel = Object.assign(document.createElement('canvas'), { width: 64, height: 64 });
+const tinta = papel.getContext('2d'), grad = tinta.createRadialGradient(32, 32, 2, 32, 32, 32);
+grad.addColorStop(0, 'rgba(0,0,0,.6)'); grad.addColorStop(0.5, 'rgba(0,0,0,.3)'); grad.addColorStop(1, 'rgba(0,0,0,0)');
+tinta.fillStyle = grad; tinta.fillRect(0, 0, 64, 64);
+const sombra = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.8), new THREE.MeshBasicMaterial({
+  map: new THREE.CanvasTexture(papel), transparent: true, depthWrite: false }));
+sombra.position.y = -0.62;
+sombra.rotation.x = -Math.PI / 2 + 0.2;
+sombra.renderOrder = -1;
+duende.add(sombra);
+
+let muriendo = 0;             // > 0 mientras dura la animación de impacto
+let edad = 0;                 // segundos desde que apareció
+
+// Trozos de la explosión: una sola malla para que cueste poco dibujarlos
+const TROZOS = 28;
+const trozos = new THREE.InstancedMesh(new THREE.BoxGeometry(0.09, 0.09, 0.09),
+  new THREE.MeshLambertMaterial(), TROZOS);
+trozos.frustumCulled = false;
+trozos.visible = false;
+const datosTrozos = Array.from({ length: TROZOS }, (_, i) => {
+  trozos.setColorAt(i, new THREE.Color([ROJO, PIEL, AZUL, ORO, BARBA][i % 5]));
+  return { p: new THREE.Vector3(), v: new THREE.Vector3(), giro: 0 };
+});
+escena.add(trozos);
+const molde = new THREE.Object3D();
+let vidaTrozos = 0;
+
+function explotar() {
+  for (const t of datosTrozos) {
+    t.p.copy(duende.position).add(molde.position.set(azar(-0.12, 0.12), azar(-0.3, 0.3), azar(-0.12, 0.12)));
+    t.v.set(azar(-1, 1), azar(-0.2, 1.4), azar(-1, 1)).normalize().multiplyScalar(azar(1.2, 3));
+    t.giro = azar(-12, 12);
+  }
+  vidaTrozos = 0.7;
+  trozos.visible = true;
+}
+function moverTrozos(dt) {
+  if (vidaTrozos <= 0) return;
+  vidaTrozos -= dt;
+  if (vidaTrozos <= 0) { trozos.visible = false; return; }
+  datosTrozos.forEach((t, i) => {
+    t.v.y -= 6 * dt;
+    t.p.addScaledVector(t.v, dt);
+    molde.position.copy(t.p);
+    molde.rotation.set(t.giro * vidaTrozos, t.giro * vidaTrozos, 0);
+    molde.scale.setScalar(Math.min(1, vidaTrozos / 0.4));
+    molde.updateMatrix();
+    trozos.setMatrixAt(i, molde.matrix);
+  });
+  trozos.instanceMatrix.needsUpdate = true;
+}
+
+function animarDuende(dt) {
+  edad += dt;
+  if (muriendo > 0) {         // se aplasta y desaparece mientras vuelan los trozos
+    muriendo -= dt;
+    const k = Math.max(muriendo / DURA_IMPACTO, 0);
+    cuerpo.scale.set(1 + (1 - k) * 0.8, Math.max(k, 0.01), 1 + (1 - k) * 0.8);
+    sombra.scale.setScalar(k);
+    if (muriendo <= 0.25) duende.visible = false;
+    if (muriendo <= 0) aparecer(false);
+    return;
+  }
+  // Entrada con rebote y luego un balanceo suave
+  const t = Math.min(edad / 0.45, 1) - 1;
+  cuerpo.scale.setScalar(Math.max(1 + 2.7 * t * t * t + 1.7 * t * t, 0.01));
+  cuerpo.position.y = 0.035 + Math.sin(edad * 4) * 0.035;
+  sombra.scale.setScalar(cuerpo.scale.x * (1 - cuerpo.position.y * 2));   // se encoge al subir
+  brazo.rotation.z = -0.75 + Math.sin(edad * 9) * 0.35;                   // saluda
+  cuerpo.rotation.z = Math.sin(edad * 2.6) * 0.1;
+}
+
+const azar = (a, b) => a + Math.random() * (b - a);
+function aparecer(enVista) {
+  const f = cam.getWorldDirection(new THREE.Vector3());
+  let yaw = Math.atan2(-f.x, -f.z);
+  let pitch = Math.asin(THREE.MathUtils.clamp(f.y, -1, 1));
+  const mitadV = THREE.MathUtils.degToRad(cam.fov / 2);
+  const mitadH = Math.atan(Math.tan(mitadV) * cam.aspect);
+  // Con giroscopio puede salir fuera de pantalla: hay que girar para buscarlo.
+  const h = (!enVista && usaGiro()) ? 0.8 : Math.min(mitadH * 0.6, 0.6);
+  yaw += azar(-h, h);
+  pitch = THREE.MathUtils.clamp(pitch + azar(-mitadV * 0.4, mitadV * 0.4), -1.2, 1.2);
+  duende.position.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
+    .multiplyScalar(DISTANCIA);
+  duende.visible = true;
+  muriendo = 0;
+  edad = 0;
+}
+
+// Posición del duende en pantalla
+function blanco() {
+  cam.updateMatrixWorld();
+  const local = duende.position.clone().applyMatrix4(cam.matrixWorldInverse);
+  const p = duende.position.clone().project(cam);
+  const pxPorUnidad = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * DISTANCIA);
+  const delante = local.z < 0;
+  return { x: (p.x + 1) / 2 * innerWidth, y: (1 - p.y) / 2 * innerHeight,
+           radio: Math.max(RADIO_MIN, 0.45 * pxPorUnidad), delante, lado: local.x,
+           visible: delante && Math.abs(p.x) < 1 && Math.abs(p.y) < 1 };
+}
+const apuntado = (x, y, b, extra = 1) => muriendo === 0 && b.delante && Math.hypot(x - b.x, y - b.y) < b.radio * extra;
+
+// ---------- Sonido ----------
+// Los dos sonidos se calculan una vez con matemáticas: sin archivos y casi sin costo al sonar
+const VOLUMEN = 0.8;
+let audio = null, salida = null, sonidos = null;
+
+function crearSonido(segundos, muestra) {
+  const n = Math.round(audio.sampleRate * segundos);
+  const b = audio.createBuffer(1, n, audio.sampleRate), d = b.getChannelData(0);
+  let pico = 0;
+  for (let i = 0; i < n; i++) {
+    d[i] = muestra(i / audio.sampleRate, 1 / audio.sampleRate) * Math.min(1, (n - i) / 400);
+    pico = Math.max(pico, Math.abs(d[i]));
+  }
+  for (let i = 0; i < n; i++) d[i] /= pico;
+  return b;
+}
+function iniciarAudio() {     // debe llamarse dentro de un toque
+  try {
+    if (!audio) {
+      audio = new (window.AudioContext || window.webkitAudioContext)();
+      salida = audio.createGain();
+      salida.gain.value = VOLUMEN;
+      salida.connect(audio.destination);
+      let f1 = 0, f2 = 0, filtro = 0;
+      sonidos = {
+        // "Piu": tono que cae rápido, con un chasquido al inicio
+        disparo: crearSonido(0.18, (t, dt) => {
+          f1 += 2 * Math.PI * (200 + 1500 * Math.exp(-t * 22)) * dt;
+          return Math.tanh(2.5 * Math.sin(f1)) * Math.exp(-t * 18)
+            + (Math.random() * 2 - 1) * 0.8 * Math.exp(-t * 90);
+        }),
+        // "Bum": ruido que se va apagando y un golpe medio-grave que sí suena en un celular
+        explosion: crearSonido(0.6, (t, dt) => {
+          f2 += 2 * Math.PI * (90 + 260 * Math.exp(-t * 14)) * dt;
+          filtro += (Math.random() * 2 - 1 - filtro) * (0.08 + 0.55 * Math.exp(-t * 9));
+          return Math.tanh(3 * filtro * Math.exp(-t * 6) + 1.3 * Math.sin(f2) * Math.exp(-t * 9));
+        })
+      };
+    }
+    if (audio.state !== 'running') audio.resume().catch(() => {});
+  } catch (e) { console.warn('Audio:', e); audio = null; }
+}
+function sonar(nombre, volumen, espera = 0) {
+  if (audio?.state !== 'running') return;
+  const fuente = audio.createBufferSource(), g = audio.createGain();
+  fuente.buffer = sonidos[nombre];
+  fuente.playbackRate.value = azar(0.93, 1.07);   // para que no suene repetido
+  g.gain.value = volumen;
+  fuente.connect(g).connect(salida);
+  fuente.start(audio.currentTime + espera);
+}
+// Si el sistema pausa el audio (llamada, cambio de app), el siguiente toque lo recupera
+addEventListener('pointerup', () => { if (audio && audio.state !== 'running') iniciarAudio(); });
+
+function disparar(x, y, origen, extra = 1) {
+  sonar('disparo', 0.6);
+  const d = document.createElement('div');
+  d.className = 'disparo';
+  d.style.left = x + 'px'; d.style.top = y + 'px';
+  d.addEventListener('animationend', () => d.remove());
+  document.body.append(d);
+  const acierto = apuntado(x, y, blanco(), extra);
+  estado.ultimo = origen + (acierto ? ' ACIERTO' : ' fallo');
+  if (acierto) {
+    estado.puntaje++;
+    $('puntaje').textContent = estado.puntaje;
+    muriendo = DURA_IMPACTO;
+    explotar();
+    sonar('explosion', 0.75, 0.05);
+    navigator.vibrate?.(35);
+    const mas = document.createElement('div');
+    mas.className = 'mas';
+    mas.textContent = '+1';
+    mas.style.left = x + 'px'; mas.style.top = y + 'px';
+    mas.addEventListener('animationend', () => mas.remove());
+    document.body.append(mas);
+    $('puntaje').animate([{ transform: 'scale(1.6)' }, { transform: 'scale(1)' }], { duration: 250, easing: 'ease-out' });
+  }
+}
+
+// ---------- Plan B: toque o clic, siempre activo ----------
+lienzo.addEventListener('pointerdown', e => disparar(e.clientX, e.clientY, 'toque'));
+
+// Prueba rápida en PC: mantener G hace que el mouse actúe como la mano
+const raton = { x: innerWidth / 2, y: innerHeight / 2, g: false };
+addEventListener('pointermove', e => { raton.x = e.clientX; raton.y = e.clientY; });
+addEventListener('keydown', e => { if (e.key.toLowerCase() === 'g') raton.g = true; });
+addEventListener('keyup', e => { if (e.key.toLowerCase() === 'g') raton.g = false; });
+addEventListener('blur', () => { raton.g = false; });
+
+// ---------- Giroscopio ----------
+let pedida = 'environment';   // cámara solicitada
+let frontal = false;          // cámara que realmente está activa
+let orientacion = null;
+const usaGiro = () => orientacion !== null && !frontal;
+const euler = new THREE.Euler(), qPantalla = new THREE.Quaternion(), ejeZ = new THREE.Vector3(0, 0, 1);
+const qBase = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
+
+function alGirar(e) {
+  if (e.alpha === null || e.beta === null || e.gamma === null) return;
+  const primera = orientacion === null;
+  orientacion = e;
+  estado.giro = 'sí';
+  if (primera) { moverCamara(); aparecer(true); }
+}
+function moverCamara() {
+  if (!usaGiro()) { cam.quaternion.identity(); return; }
+  const r = THREE.MathUtils.degToRad, o = orientacion;
+  const angulo = screen.orientation?.angle ?? window.orientation ?? 0;
+  euler.set(r(o.beta), r(o.alpha), -r(o.gamma), 'YXZ');
+  cam.quaternion.setFromEuler(euler).multiply(qBase)
+    .multiply(qPantalla.setFromAxisAngle(ejeZ, -r(angulo)));
+}
+async function iniciarGiro() {
+  try {
+    if (typeof DeviceOrientationEvent === 'undefined') return;
+    if (DeviceOrientationEvent.requestPermission &&
+        await DeviceOrientationEvent.requestPermission() !== 'granted') { estado.giro = 'denegado'; return; }
+    addEventListener('deviceorientation', alGirar);
+  } catch (e) { estado.giro = 'error'; console.warn('Giroscopio:', e); }
+}
+
+// ---------- Cámara ----------
+async function iniciarCamara() {
+  if ($('cambiar').disabled) return;   // ya hay un cambio en marcha
+  $('cambiar').disabled = true;
+  video.srcObject?.getTracks().forEach(t => t.stop());
+  video.srcObject = null;
+  video.classList.remove('activo');
+  mano.vista = 0;
+  estado.camara = 'pidiendo permiso';
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('SinHTTPS');
+    const flujo = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: pedida }, width: { ideal: 640 }, height: { ideal: 480 } }
+    });
+    const pista = flujo.getVideoTracks()[0];
+    pista.addEventListener('ended', () => { if (video.srcObject === flujo && !document.hidden) iniciarCamara(); });
+    const real = pista.getSettings().facingMode || pedida;
+    frontal = real === 'user';
+    video.srcObject = flujo;
+    video.classList.toggle('espejo', frontal);
+    await video.play();
+    video.classList.add('activo');
+    estado.camara = frontal ? 'frontal' : 'trasera';
+  } catch (e) {
+    console.warn('Cámara:', e);
+    frontal = false;
+    estado.camara = e.message === 'SinHTTPS' ? 'NO: falta HTTPS'
+      : e.name === 'NotAllowedError' ? 'NO: permiso denegado'
+      : 'NO: ' + (e.name || 'error');
+  }
+  $('cambiar').textContent = 'Usar cámara ' + (pedida === 'user' ? 'trasera' : 'frontal');
+  $('cambiar').disabled = false;
+  moverCamara();
+  aparecer(true);
+}
+$('cambiar').addEventListener('click', () => {
+  pedida = pedida === 'user' ? 'environment' : 'user';
+  iniciarCamara();
+});
+async function mantenerPantalla() {
+  try { await navigator.wakeLock?.request('screen'); }
+  catch (e) { console.warn('Pantalla:', e); }   // p. ej. en ahorro de batería
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && $('inicio').hidden) mantenerPantalla();
+  const pista = video.srcObject?.getVideoTracks()[0];
+  if (document.hidden || !pista) return;
+  if (pista.readyState === 'ended') iniciarCamara(); else video.play().catch(() => {});
+});
+
+// ---------- Detección de mano ----------
+const mano = { x: 0, y: 0, realX: 0, realY: 0, vx: 0, vy: 0, captura: 0, vista: 0, pistola: false };
+const caduca = () => Math.max(GESTO_CADUCA, estado.msMano * 2.3);
+let motor = null, enHilo = false, ocupado = false, siguiente = 0, ultimoCuadro = -1;
+
+// Se usa igual en el hilo aparte y, si el navegador no lo permite, en el principal.
+// Debe ser autónoma: su texto se copia dentro del Worker.
+async function crearMotor(cfg, avisar) {
+  const { FilesetResolver, HandLandmarker } = await import(cfg.mp + '/vision_bundle.mjs');
+  const archivos = await FilesetResolver.forVisionTasks(cfg.mp + '/wasm');
+  let detector, delegado;
+  async function abrir(tipo) {
+    detector = await HandLandmarker.createFromOptions(archivos, {
+      baseOptions: { modelAssetPath: cfg.modelo, delegate: tipo }, runningMode: 'VIDEO', numHands: 1,
+      minHandDetectionConfidence: 0.4, minHandPresenceConfidence: 0.4 });
+    // Warmup: la primera detección es muy lenta, se gasta aquí con una imagen vacía
+    avisar('preparando');
+    await new Promise(r => setTimeout(r, 50));
+    const vacio = typeof document === 'undefined'
+      ? new OffscreenCanvas(640, 480) : Object.assign(document.createElement('canvas'), { width: 640, height: 480 });
+    vacio.getContext('2d').fillRect(0, 0, 640, 480);
+    detector.detectForVideo(vacio, performance.now());
+    delegado = tipo;
+  }
+  if (cfg.cpu) await abrir('CPU');
+  else await abrir('GPU').catch(e => { console.warn('GPU:', e); return abrir('CPU'); });
+  return async imagen => {
+    const t0 = performance.now();
+    let r;
+    try { r = detector.detectForVideo(imagen, t0); }
+    catch (e) {
+      if (delegado === 'CPU') throw e;
+      console.warn('GPU:', e);
+      await abrir('CPU');
+      return { delegado, ms: 0 };
+    }
+    return { delegado, ms: performance.now() - t0,
+             puntos: r.landmarks[0], mundo: r.worldLandmarks[0] };
+  };
+}
+
+const LADO = +new URLSearchParams(location.search).get('lado') || LADO_DETECCION;
+function motorEnHilo(cfg, avisar) {
+  const codigo = crearMotor.toString() + `
+    let detectar;
+    onmessage = async ({ data }) => {
+      try {
+        if (data.cfg) {
+          detectar = await crearMotor(data.cfg, aviso => postMessage({ aviso }));
+          postMessage({ listo: true });
+        } else {
+          const res = await detectar(data.imagen);
+          data.imagen.close();
+          postMessage({ res });
+        }
+      } catch (e) { postMessage({ error: String(e) }); }
+    };`;
+  return new Promise((bien, mal) => {
+    const url = URL.createObjectURL(new Blob([codigo], { type: 'text/javascript' }));
+    const hilo = new Worker(url);
+    let espera = null;
+    const falla = e => { espera?.mal(e); espera = null; mal(e); };
+    hilo.onerror = e => falla(new Error(e.message || 'Worker'));
+    hilo.onmessage = ({ data }) => {
+      if (data.aviso) avisar(data.aviso);
+      else if (data.error) { falla(new Error(data.error)); hilo.terminate(); }
+      else if (data.listo) bien(async fuente => {
+        const e = Math.min(1, LADO / Math.max(fuente.videoWidth, fuente.videoHeight));
+        const imagen = await createImageBitmap(fuente, {
+          resizeWidth: Math.round(fuente.videoWidth * e), resizeHeight: Math.round(fuente.videoHeight * e)
+        }).catch(() => createImageBitmap(fuente));
+        return new Promise((b, m) => { espera = { bien: b, mal: m }; hilo.postMessage({ imagen }, [imagen]); });
+      });
+      else { espera?.bien(data.res); espera = null; }
+    };
+    hilo.postMessage({ cfg });
+  });
+}
+
+async function iniciarMano() {
+  // CPU por defecto: en un Motorola G20 dio 54 FPS contra 25 con GPU, que también dibuja el juego.
+  // ?gpu=1 usa GPU; ?hilo=0 fuerza el modo antiguo, sin hilo aparte
+  const q = new URLSearchParams(location.search);
+  const cfg = { mp: MP_URL, modelo: MODELO, cpu: !q.has('gpu') };
+  const avisar = t => { estado.mano = t; };
+  avisar('cargando modelo');
+  try {
+    if (q.get('hilo') !== '0') {
+      try { motor = await motorEnHilo(cfg, avisar); enHilo = true; }
+      catch (e) { console.warn('Hilo aparte:', e); }
+    }
+    motor ??= await crearMotor(cfg, avisar);
+    avisar('lista');
+  } catch (e) {
+    console.warn('Mano:', e);
+    avisar('NO: usa el toque');
+  }
+}
+
+// Ángulo del dedo en su nudillo medio, en 3D: 180 = recto
+function angulo(p, a, b, c) {
+  const u = [p[a].x - p[b].x, p[a].y - p[b].y, p[a].z - p[b].z];
+  const v = [p[c].x - p[b].x, p[c].y - p[b].y, p[c].z - p[b].z];
+  const cos = (u[0]*v[0] + u[1]*v[1] + u[2]*v[2]) / (Math.hypot(...u) * Math.hypot(...v) || 1);
+  return Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI;
+}
+function esPistola(p) {
+  return angulo(p, 5, 6, 8) > 140 && angulo(p, 9, 10, 12) > 140   // índice y medio rectos
+      && angulo(p, 13, 14, 16) < 130 && angulo(p, 17, 18, 20) < 130; // anular y meñique doblados
+}
+// De coordenadas del video (0..1) a pantalla, contando el recorte y el espejo
+function aPantalla(p) {
+  const s = Math.max(innerWidth / video.videoWidth, innerHeight / video.videoHeight);
+  const x = innerWidth / 2 + (p.x - 0.5) * video.videoWidth * s;
+  return { x: frontal ? innerWidth - x : x, y: innerHeight / 2 + (p.y - 0.5) * video.videoHeight * s };
+}
+async function detectar(ahora) {
+  if (!motor || ocupado || ahora < siguiente) return;
+  if (!video.classList.contains('activo') || video.readyState < 2 || video.currentTime === ultimoCuadro) return;
+  ocupado = true;
+  ultimoCuadro = video.currentTime;
+  const flujo = video.srcObject, captura = performance.now();
+  try {
+    const r = await motor(video);
+    estado.msMano = r.ms;
+    estado.mano = 'lista ' + r.delegado + (enHilo ? ' +hilo' : '');
+    // Se descarta si la cámara cambió mientras tanto
+    if (r.puntos && video.srcObject === flujo && video.videoWidth) {
+      const p = aPantalla(r.puntos[8]);
+      const t = performance.now();
+      const mx = p.x - mano.realX, my = p.y - mano.realY;
+      if (t - mano.vista > caduca()) {              // mano recién aparecida: sin arrastre
+        mano.x = mano.realX = p.x; mano.y = mano.realY = p.y;
+        mano.vx = mano.vy = 0;
+      } else if (Math.hypot(mx, my) > ZONA_MUERTA) {
+        const ms = Math.max(captura - mano.captura, 30);
+        mano.realX = p.x; mano.realY = p.y;
+        mano.vx = mx / ms; mano.vy = my / ms;
+      } else mano.vx = mano.vy = 0;
+      mano.captura = captura;
+      mano.pistola = esPistola(r.mundo);
+      mano.vista = t;
+    }
+  } catch (e) {
+    console.warn('Detección:', e);
+    motor = null;
+    estado.mano = 'NO: usa el toque';
+  }
+  // Respiro para que el celular pueda dibujar entre detecciones
+  siguiente = performance.now() + (enHilo ? 10 : Math.max(MS_ENTRE_DETECCIONES, estado.msMano));
+  ocupado = false;
+}
+
+// ---------- Ayuda en pantalla ----------
+let ultimoToque = -1e9;
+lienzo.addEventListener('pointerdown', () => { ultimoToque = performance.now(); });
+function ayudar(ahora, pistola) {
+  let texto = '', marco = false;
+  const sinVer = ahora - mano.vista;
+  if (!$('inicio').hidden || raton.g || pistola || muriendo > 0) texto = '';
+  else if (estado.camara.startsWith('NO')) texto = 'Sin cámara: toca al duende para disparar';
+  else if (estado.mano.startsWith('NO')) texto = 'Toca al duende para disparar';
+  else if (ahora - ultimoToque < 6000) texto = '';         // está jugando con el toque
+  else if (!estado.mano.startsWith('lista')) texto = 'Preparando la detección de mano…';
+  else if (sinVer > 1200) { texto = 'Pon toda la mano en el marco, a 30-50 cm'; marco = true; }
+  else if (sinVer < caduca()) {
+    const fuera = mano.x < 0 || mano.x > innerWidth || mano.y < 0 || mano.y > innerHeight;
+    texto = fuera ? 'Lleva la mano al centro' : 'Estira índice y medio, dobla los otros dedos';
+  }
+  if ($('pista').textContent !== texto) $('pista').textContent = texto;
+  $('marco').classList.toggle('ver', marco);
+}
+
+// ---------- Bucle ----------
+let antes = performance.now(), cuadros = 0, desdeFps = antes, desdeHud = 0, dwell = 0;
+function bucle() {
+  const ahora = performance.now();
+  const dt = Math.min((ahora - antes) / 1000, 0.1);
+  antes = ahora;
+
+  moverCamara();
+  detectar(ahora);
+
+  const k = 1 - Math.exp(-SUAVIZADO * dt);
+  // La última foto analizada ya es vieja: la mira sigue avanzando con la velocidad de la mano
+  let ax = 0, ay = 0;
+  const adelanto = Math.min(ahora - mano.captura, 600) * ADELANTO;
+  const largo = Math.hypot(mano.vx, mano.vy) * adelanto;
+  if (largo > 0) {
+    const tope = Math.min(1, 140 / largo);
+    ax = mano.vx * adelanto * tope; ay = mano.vy * adelanto * tope;
+  }
+  mano.x += (mano.realX + ax - mano.x) * k;
+  mano.y += (mano.realY + ay - mano.y) * k;
+  animarDuende(dt);
+  moverTrozos(dt);
+  duende.lookAt(cam.position);
+
+  // Mira y carga del disparo
+  const b = blanco();
+  const hayMano = performance.now() - mano.vista < caduca();
+  const pistola = raton.g || (hayMano && mano.pistola);
+  const mx = raton.g ? raton.x : mano.x, my = raton.g ? raton.y : mano.y;
+  estado.gesto = raton.g ? 'PISTOLA (tecla G)' : !hayMano ? 'sin mano' : mano.pistola ? 'PISTOLA' : 'mano abierta/otra';
+  const fijada = pistola && apuntado(mx, my, b, AYUDA_GESTO);
+  // Un parpadeo del gesto resta carga, pero no la borra de golpe
+  dwell = fijada ? dwell + dt : Math.max(0, dwell - dt * 2);
+  if (dwell >= DWELL) { dwell = 0; disparar(mx, my, 'gesto', AYUDA_GESTO); }
+
+  const mira = $('mira');
+  mira.style.display = raton.g || hayMano ? 'block' : 'none';
+  mira.style.transform = `translate(${mx}px, ${my}px)`;
+  mira.classList.toggle('lista', pistola);
+  mira.classList.toggle('fijada', fijada);
+  $('carga').style.transform = `scaleX(${Math.min(dwell / DWELL, 1)})`;
+
+  const flecha = $('flecha');
+  flecha.className = b.visible || muriendo > 0 ? '' : b.lado < 0 ? 'izq' : 'der';
+  flecha.textContent = b.lado < 0 ? '◀ Duende' : 'Duende ▶';
+
+  render.render(escena, cam);
+
+  cuadros++;
+  if (ahora - desdeFps >= 500) {
+    estado.fps = Math.round(cuadros * 1000 / (ahora - desdeFps));
+    cuadros = 0; desdeFps = ahora;
+    lentos = estado.fps < 24 && !$('cambiar').hidden ? lentos + 1 : 0;
+    if (lentos >= 4 && calidad > 1) { calidad = 1; ajustarTamano(); }
+  }
+  if (ahora - desdeHud >= 120) {   // escribir texto en cada cuadro también cuesta
+    desdeHud = ahora;
+    ayudar(ahora, pistola);
+    if (!$('hud').hidden) $('hud').textContent =
+      `FPS      ${estado.fps}\nCámara   ${estado.camara}\nMano     ${estado.mano}` +
+      (estado.msMano ? ` ${Math.round(estado.msMano)}ms` : '') +
+      `\nGesto    ${estado.gesto}\nGiro     ${estado.giro}\nAudio    ${!audio ? 'no' : audio.state === 'running' ? 'sí' : 'en pausa'}\nPuntaje  ${estado.puntaje}\nDisparo  ${estado.ultimo}`;
+    if (!$('inicio').hidden) $('aviso').textContent =
+      estado.mano.startsWith('lista') ? 'Detección de mano lista.'
+      : estado.mano.startsWith('NO') ? 'Sin detección de mano: juega tocando.'
+      : 'Preparando la detección de mano. Puedes empezar tocando.';
+  }
+}
+aparecer(true);
+render.setAnimationLoop(bucle);
+iniciarMano();                // carga y warmup empiezan ya, mientras se lee el inicio
+
+function verDebug(ver) {
+  $('hud').hidden = !ver;
+  $('debug').setAttribute('aria-expanded', ver);
+}
+$('debug').addEventListener('click', () => verDebug($('hud').hidden));
+if (new URLSearchParams(location.search).has('debug')) verDebug(true);
+
+// Los permisos se piden dentro del toque: iPhone lo exige para el movimiento
+$('jugar').addEventListener('click', async () => {
+  $('inicio').hidden = true;
+  iniciarAudio();
+  $('cambiar').hidden = false;
+  mantenerPantalla();
+  await iniciarGiro();
+  await iniciarCamara();
+});
+$('jugar').textContent = 'Jugar';
+$('jugar').disabled = false;
+</script>
+</body>
+</html>
